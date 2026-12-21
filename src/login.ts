@@ -1,167 +1,183 @@
-import http from "node:http";
-import url from "node:url";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import axios from "axios";
 import open from "open";
 import { OAUTH_AUTH_ENDPOINT, OAUTH_TOKEN_ENDPOINT } from "./constants.js";
 import { resolveApiKey } from "./op-fallback.js";
 import { createPkcePair } from "./services/pkce.js";
-import { writeTokenFile } from "./services/auth.js";
+import { buildAuthorizeUrl, createLoginFlow, type LoginOutcome } from "./services/login-flow.js";
 
-// Make sure 1Password fallback runs if needed.
-// The client secret is optional — the interactive flow uses PKCE.
+// The client ID is the only credential the browser flow needs. The secret is
+// only read for a confidential client, and it is never written to disk.
 resolveApiKey("SPROUT_CLIENT_ID", "op://Development/Sprout OAuth Client/client_id");
 resolveApiKey("SPROUT_CLIENT_SECRET", "op://Development/Sprout OAuth Client/client_secret");
 
-const PORT = 3000;
-const REDIRECT_URI = `http://localhost:${PORT}/callback`;
+const DEFAULT_PORT = 3000;
 const TOKEN_PATH = path.join(os.homedir(), ".sprout-mcp-auth.json");
+/** How long to wait for the browser before giving up and releasing the port. */
+const CALLBACK_TIMEOUT_MS = 10 * 60 * 1000;
 
-async function runLogin() {
+async function promptForClientId(): Promise<string> {
+  console.log("\n🔑 Sprout OAuth Client ID not found in the environment or 1Password.");
+  console.log("Create one under Sprout Settings > Global Features > API > OAuth Client Management,");
+  console.log("and register the redirect URI this command prints as an allowed redirect.");
+
+  const rl = readline.createInterface({ input, output });
+  try {
+    return (await rl.question("\nEnter Sprout OAuth Client ID: ")).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+function readPort(): number | null {
+  const raw = process.env.SPROUT_OAUTH_PORT;
+  if (!raw) return DEFAULT_PORT;
+
+  const port = Number.parseInt(raw, 10);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error(`\n❌ SPROUT_OAUTH_PORT must be a port number between 1 and 65535, got "${raw}".\n`);
+    return null;
+  }
+  return port;
+}
+
+/** Resolves with the outcome, or null when the browser never came back. */
+async function withTimeout(outcome: Promise<LoginOutcome>, ms: number): Promise<LoginOutcome | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    return await Promise.race([outcome, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function reportOutcome(result: LoginOutcome | null, port: number): number {
+  if (result === null) {
+    console.error(
+      `\n❌ No callback arrived within ${CALLBACK_TIMEOUT_MS / 60_000} minutes. Nothing was saved.`
+    );
+    console.error(`   If something else is holding port ${port}, free it or set SPROUT_OAUTH_PORT.`);
+    return 1;
+  }
+
+  switch (result.status) {
+    case "success":
+      console.log("\n✅ Login successful. Session saved to:", TOKEN_PATH);
+      if (!result.refreshTokenSaved) {
+        console.log(
+          "   Sprout did not return a refresh token, so this session lasts about an hour. Sign in again when it expires."
+        );
+      }
+      return 0;
+
+    case "denied":
+      console.error(`\n❌ Sprout did not authorize the login: ${result.description}`);
+      console.error("   Nothing was saved. Run the login again if that was not intentional.");
+      return 1;
+
+    case "state-mismatch":
+      console.error("\n❌ The callback state did not match this login attempt, so it was rejected.");
+      console.error("   Nothing was saved. Start the login again from a single terminal.");
+      return 1;
+
+    case "exchange-failed":
+      console.error(`\n❌ Failed to exchange the authorization code for tokens: ${result.message}`);
+      console.error(
+        "   Check that the redirect URI registered on your OAuth client matches the one printed above."
+      );
+      return 1;
+  }
+}
+
+async function runLogin(): Promise<number> {
   let clientId = process.env.SPROUT_CLIENT_ID;
-  // Client secret is OPTIONAL. With PKCE, a public client needs only a client ID.
-  // If a secret is present (a confidential client), we still send it on exchange.
-  const clientSecret = process.env.SPROUT_CLIENT_SECRET;
-
-  // 1. Prompt for the client ID if it is missing.
   if (!clientId) {
-    console.log("\n🔑 Sprout OAuth Client ID not found in environment or 1Password.");
-    console.log("Enter your Sprout OAuth Client ID (from Sprout Settings > Global Features > API).");
-    console.log("No client secret is required for interactive login — this flow uses PKCE.\n");
-
-    const rl = readline.createInterface({ input, output });
     try {
-      clientId = (await rl.question("Enter Sprout OAuth Client ID: ")).trim();
-    } catch (err: any) {
-      console.error("\n❌ Error reading input:", err.message);
-      process.exit(1);
-    } finally {
-      rl.close();
+      clientId = await promptForClientId();
+    } catch (error: any) {
+      console.error("\n❌ Error reading input:", error.message);
+      return 1;
     }
   }
 
   if (!clientId) {
-    console.error("\n❌ Error: a Client ID is required to log in.\n");
-    process.exit(1);
+    console.error("\n❌ A client ID is required to sign in.\n");
+    return 1;
   }
 
-  // PKCE: prove we initiated the flow without shipping a secret.
+  const port = readPort();
+  if (port === null) return 1;
+
+  const redirectUri = `http://localhost:${port}/callback`;
+  // PKCE: prove we started the flow without shipping a secret.
   const { verifier, challenge } = createPkcePair();
   const state = crypto.randomBytes(16).toString("hex");
 
-  const server = http.createServer(async (req, res) => {
-    const parsedUrl = url.parse(req.url || "", true);
+  const flow = createLoginFlow({
+    port,
+    state,
+    redirectUri,
+    clientId,
+    clientSecret: process.env.SPROUT_CLIENT_SECRET,
+    verifier,
+    tokenEndpoint: OAUTH_TOKEN_ENDPOINT,
+    tokenPath: TOKEN_PATH,
+  });
 
-    if (parsedUrl.pathname === "/callback") {
-      const code = parsedUrl.query.code;
-      const receivedState = parsedUrl.query.state;
-
-      if (!code) {
-        res.writeHead(400, { "Content-Type": "text/html" });
-        res.end("<h1>Authentication Failed</h1><p>No authorization code received.</p>");
-        return;
-      }
-
-      if (receivedState !== state) {
-        res.writeHead(400, { "Content-Type": "text/html" });
-        res.end("<h1>Authentication Failed</h1><p>State mismatch error. Request may have been compromised.</p>");
-        return;
-      }
-
-      try {
-        // Exchange code for tokens
-        const params = new URLSearchParams({
-          grant_type: "authorization_code",
-          code: code as string,
-          redirect_uri: REDIRECT_URI,
-          client_id: clientId!,
-          code_verifier: verifier,
-        });
-        // Confidential clients (a secret was provided) also send it.
-        // Public/PKCE clients omit it — the code_verifier proves the exchange.
-        if (clientSecret) {
-          params.set("client_secret", clientSecret);
-        }
-
-        const response = await axios.post(OAUTH_TOKEN_ENDPOINT, params.toString(), {
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        });
-
-        const { access_token, refresh_token, expires_in } = response.data;
-
-        // Save tokens AND client credentials so the server can run zero-config
-        const tokenData = {
-          client_id: clientId,
-          client_secret: clientSecret,
-          access_token,
-          refresh_token,
-          expires_at: Date.now() + (expires_in || 3600) * 1000,
-        };
-
-        writeTokenFile(TOKEN_PATH, tokenData);
-
-        res.writeHead(200, { "Content-Type": "text/html" });
-        res.end(`
-          <!DOCTYPE html>
-          <html>
-          <head>
-            <title>Login Successful</title>
-            <style>
-              body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; text-align: center; padding: 50px; background-color: #f7f9fa; }
-              .card { background: white; padding: 40px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); display: inline-block; max-width: 500px; }
-              h1 { color: #2ecc71; margin-top: 0; }
-              p { color: #555; font-size: 16px; line-height: 1.5; }
-            </style>
-          </head>
-          <body>
-            <div class="card">
-              <h1>✓ Login Successful!</h1>
-              <p>You have successfully authenticated with Sprout Social.</p>
-              <p>You can close this browser tab and return to the terminal. The Sprout MCP server will now be able to use your personal account.</p>
-            </div>
-          </body>
-          </html>
-        `);
-
-        console.log("\n✅ Login successful! Config and tokens saved to:", TOKEN_PATH);
-        
-        // Stop the server and exit
-        setTimeout(() => {
-          server.close();
-          process.exit(0);
-        }, 1000);
-
-      } catch (error: any) {
-        console.error("\n❌ Failed to exchange authorization code:", error.response?.data || error.message);
-        res.writeHead(500, { "Content-Type": "text/html" });
-        res.end(`<h1>Authentication Failed</h1><p>Failed to exchange code for tokens. Error: ${error.message}</p>`);
-      }
+  let boundPort: number;
+  try {
+    boundPort = await flow.start();
+  } catch (error: any) {
+    if (error.code === "EADDRINUSE") {
+      console.error(`\n❌ Port ${port} is already in use, so Sprout cannot redirect back here.`);
+      console.error("   Free that port, or set SPROUT_OAUTH_PORT to another one and register");
+      console.error(`   http://localhost:<port>/callback as a redirect URI on your OAuth client.`);
     } else {
-      res.writeHead(404, { "Content-Type": "text/plain" });
-      res.end("Not Found");
+      console.error("\n❌ Could not start the local callback server:", error.message);
     }
+    return 1;
+  }
+
+  if (boundPort !== port) {
+    await flow.close();
+    console.error(`\n❌ Asked for port ${port} but the callback server bound ${boundPort}. Nothing was saved.`);
+    return 1;
+  }
+
+  const authUrl = buildAuthorizeUrl({
+    authorizationEndpoint: OAUTH_AUTH_ENDPOINT,
+    clientId,
+    redirectUri,
+    state,
+    challenge,
   });
 
-  server.listen(PORT, () => {
-    const authUrl = `${OAUTH_AUTH_ENDPOINT}?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=openid%20offline_access&state=${state}&code_challenge=${challenge}&code_challenge_method=S256`;
+  console.log(`\nStarting local callback server on port ${boundPort}...`);
+  console.log(`Redirect URI: ${redirectUri}`);
+  console.log("This must be registered as an allowed redirect URI on your OAuth client.");
+  console.log("\nOpening your browser to sign in to Sprout Social...");
+  console.log("\nIf your browser doesn't open automatically, visit this URL:");
+  console.log(authUrl);
+  console.log(`\nWaiting for the callback (gives up after ${CALLBACK_TIMEOUT_MS / 60_000} minutes)...`);
 
-    console.log(`\nStarting local authentication server on port ${PORT}...`);
-    console.log("Opening your browser to authenticate with Sprout Social...");
-    console.log("\nIf your browser doesn't open automatically, visit this URL:");
-    console.log(authUrl);
-    console.log("\nWaiting for authentication callback...");
-
-    open(authUrl).catch((err) => {
-      console.error("⚠️ Failed to automatically open browser. Please use the URL above.", err.message);
-    });
+  void open(authUrl).catch((error: Error) => {
+    console.error("⚠️ Could not open a browser automatically. Use the URL above.", error.message);
   });
+
+  const result = await withTimeout(flow.outcome, CALLBACK_TIMEOUT_MS);
+  await flow.close();
+  return reportOutcome(result, port);
 }
 
-runLogin().catch((err) => {
-  console.error("Fatal error during login:", err);
-  process.exit(1);
-});
+runLogin()
+  .catch((error) => {
+    console.error("Fatal error during login:", error);
+    return 1;
+  })
+  .then((code) => process.exit(code));

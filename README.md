@@ -175,22 +175,26 @@ export SPROUT_ORG_ID=your-org-id
 
 Use this to connect your own Sprout account. You sign in at Sprout's real login page in the browser, so the server never sees your password and your normal 2FA/SSO applies. The interactive flow uses **PKCE**, so it needs only a client ID, with no client secret to configure or store.
 
-1. Set your OAuth client ID (generate it under **Settings → Global Features → API → OAuth Client Management**):
-   ```bash
-   export SPROUT_CLIENT_ID=your-client-id
+1. Create an OAuth client under **Settings → Global Features → API → OAuth Client Management** and register this exact redirect URI on it:
    ```
+   http://localhost:3000/callback
+   ```
+   Sprout compares the redirect URI exactly, so a trailing slash or a different port is rejected.
 2. Run the login command and sign in when the browser opens:
    ```bash
-   npm run login
+   npx -p @oliverames/sprout-mcp-server sprout-mcp-login
    ```
+   From a clone, `npm run login` does the same. The command reads `SPROUT_CLIENT_ID` from the environment or 1Password and prompts for it if neither has it.
 
-The CLI starts a local callback server, opens your browser, and on success saves your session to `~/.sprout-mcp-auth.json`. After that, run the server with no further configuration:
+The CLI starts a local callback server, opens your browser, and on success saves your session to `~/.sprout-mcp-auth.json`, readable by your user only. It exits with a non-zero code and saves nothing if you decline consent, the callback state does not match, or the code exchange fails. After that, run the server with no further configuration:
 
 ```bash
-npm start
+npx @oliverames/sprout-mcp-server
 ```
 
-The server loads your saved session and refreshes tokens automatically in the background.
+The server loads your saved session and refreshes tokens automatically in the background. A saved session takes priority over credentials the 1Password fallback injects, so signing in is not undone by a token sitting in your vault. A variable you export yourself still wins.
+
+If port 3000 is busy, set `SPROUT_OAUTH_PORT` and register the matching redirect URI on the client.
 
 ### 1Password integration
 
@@ -204,6 +208,8 @@ If credentials are not set in the environment, the server automatically attempts
 | `SPROUT_ORG_ID` | `op://Development/Sprout OAuth Client/org_id` |
 
 This means you can skip setting env vars entirely if you have `op` installed and a service account or session active. The fallback adds ~1-2s to startup and is silently skipped if 1Password is unavailable.
+
+Credentials the fallback injects rank below a saved browser session (`~/.sprout-mcp-auth.json`) and below anything you export yourself. That ordering keeps Option B usable on a machine that also keeps a vault token around.
 
 ---
 
@@ -362,12 +368,16 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for pull request guidance, [SECURITY.md](
 ```
 src/
 ├── index.ts              # Entry point: auth, customer discovery, tool registration
+├── login.ts              # Browser sign-in CLI (sprout-mcp-login)
+├── op-fallback.ts        # Optional 1Password CLI credential lookup
 ├── constants.ts          # API URLs, rate limits, validation constraints
 ├── types.ts              # Shared TypeScript interfaces
 ├── schemas/
 │   └── common.ts         # Reusable Zod schemas for tool input validation
 ├── services/
-│   ├── auth.ts           # API token + OAuth M2M token management
+│   ├── auth.ts           # API token, OAuth M2M, and saved-session token management
+│   ├── login-flow.ts     # PKCE authorize URL and the local OAuth callback server
+│   ├── pkce.ts           # PKCE verifier/challenge pairs
 │   ├── api-client.ts     # HTTP client with retries, rate limiting, 202 polling
 │   ├── filter-builder.ts # Translates typed params → Sprout's filter DSL (eq, neq, in, gt, match, exists)
 │   └── formatter.ts      # Markdown/JSON formatting + truncation

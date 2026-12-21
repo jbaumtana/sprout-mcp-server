@@ -269,5 +269,33 @@ describe("createAuthProvider", () => {
       expect(body).toContain("client_id=public-client-id");
       expect(body).not.toContain("client_secret");
     });
+
+    it("accepts a session file holding only an access token while it is still valid", async () => {
+      vi.unstubAllEnvs();
+      vi.spyOn(fs, "existsSync").mockReturnValue(true);
+      vi.spyOn(fs, "readFileSync").mockReturnValue(
+        JSON.stringify({
+          access_token: "access-only",
+          expires_at: Date.now() + 3600 * 1000,
+        })
+      );
+
+      const provider = createAuthProvider();
+      expect(await provider!.getToken()).toBe("access-only");
+    });
+
+    it("asks for a re-login when an expired session has no refresh token", async () => {
+      vi.unstubAllEnvs();
+      vi.spyOn(fs, "existsSync").mockReturnValue(true);
+      vi.spyOn(fs, "readFileSync").mockReturnValue(
+        JSON.stringify({
+          access_token: "old-access-token",
+          expires_at: Date.now() - 3600 * 1000,
+        })
+      );
+
+      const provider = createAuthProvider();
+      await expect(provider!.getToken()).rejects.toThrow("cannot be renewed");
+    });
   });
 });

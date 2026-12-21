@@ -4,6 +4,12 @@ This file records user-facing changes. Dates use the release date in the America
 
 ## Unreleased
 
+- Fixed browser sign-in being unreachable on any machine that also had Sprout credentials in 1Password. Credentials the fallback injected into the environment shadowed the saved session; a saved session now ranks above them, while a variable you export yourself still wins.
+- Added `sprout-mcp-login` to the package binaries, so signing in no longer requires a source checkout. `npm run login` still works in a clone.
+- The server no longer exits when authentication fails at startup. A missing, expired, revoked, or rejected session logs the reason and registers the full tool catalog in discovery-only mode.
+- Browser sign-in now reports a refused consent, saves nothing on any failure, and exits non-zero instead of leaving the callback server listening. It also gives up after ten minutes, and `SPROUT_OAUTH_PORT` moves the callback off port 3000 with a clear message when the port is taken.
+- Sign-in no longer writes the OAuth client secret to the session file, and a session without a refresh token is reported as needing a new sign-in instead of a corrupt file.
+- Added tests for the login callback server, the authorize URL, and credential precedence. The interactive flow previously had none.
 - Updated `@hono/node-server` to 2.1.5 for [GHSA-rmxm-3fg6-px4f](https://github.com/advisories/GHSA-rmxm-3fg6-px4f).
 - Added optional Sentry error reporting, off unless `SENTRY_DSN` is set. Reports carry only the error type, a fixed message, stack frames, the tool name, and a Sprout 5xx status. Post content, customer messages, tool arguments, and Sprout responses are never sent. See "Error reporting" in the README.
 

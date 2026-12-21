@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { OAUTH_TOKEN_ENDPOINT } from "../constants.js";
+import { isFallbackEnv } from "../op-fallback.js";
 
 /** Thrown when no usable Sprout credential is available; the caller must fix it. */
 export class SproutAuthError extends Error {
@@ -137,7 +138,7 @@ class OAuthUserBasedProvider implements AuthProvider {
   private async resolveAndRefreshToken(): Promise<string> {
     if (!fs.existsSync(this.tokenPath)) {
       throw new SproutAuthError(
-        "Sprout Social MCP Server: No user login credentials found. Please run 'npm run login' to authenticate your personal account."
+        "Sprout Social MCP Server: No user login credentials found. Please run 'sprout-mcp-login' to authenticate your personal account."
       );
     }
 
@@ -146,11 +147,11 @@ class OAuthUserBasedProvider implements AuthProvider {
       const content = fs.readFileSync(this.tokenPath, "utf-8");
       tokenData = JSON.parse(content);
     } catch (error: any) {
-      throw new SproutAuthError(`Failed to parse token storage file: ${error.message}. Please run 'npm run login' again.`);
+      throw new SproutAuthError(`Failed to parse token storage file: ${error.message}. Please run 'sprout-mcp-login' again.`);
     }
 
-    if (!tokenData.access_token || !tokenData.refresh_token) {
-      throw new SproutAuthError("Invalid token storage file. Please run 'npm run login' to re-authenticate.");
+    if (!tokenData.access_token) {
+      throw new SproutAuthError("Invalid token storage file. Please run 'sprout-mcp-login' to re-authenticate.");
     }
 
     const activeClientId = this.clientId || tokenData.client_id;
@@ -162,9 +163,17 @@ class OAuthUserBasedProvider implements AuthProvider {
       return this.cachedToken;
     }
 
+    // Sprout only returns a refresh token when the scope included offline_access.
+    // Without one the session simply ends, which is a re-login, not a bad file.
+    if (!tokenData.refresh_token) {
+      throw new SproutAuthError(
+        "Your Sprout Social session expired and cannot be renewed. Please run 'sprout-mcp-login' to sign in again."
+      );
+    }
+
     if (!activeClientId) {
       throw new SproutAuthError(
-        "Sprout Social MCP Server: Missing OAuth client credentials. Please set SPROUT_CLIENT_ID (and SPROUT_CLIENT_SECRET for a confidential client), or run 'npm run login' to re-authenticate."
+        "Sprout Social MCP Server: Missing OAuth client credentials. Please set SPROUT_CLIENT_ID (and SPROUT_CLIENT_SECRET for a confidential client), or run 'sprout-mcp-login' to re-authenticate."
       );
     }
 
@@ -210,7 +219,7 @@ class OAuthUserBasedProvider implements AuthProvider {
       
       if (status === 400 || status === 401) {
         throw new SproutAuthError(
-          "Your Sprout Social login session has expired or been revoked. Please run 'npm run login' to re-authenticate."
+          "Your Sprout Social login session has expired or been revoked. Please run 'sprout-mcp-login' to re-authenticate."
         );
       }
       throw new Error(`Failed to refresh authentication token: ${error.message}`);
@@ -218,7 +227,40 @@ class OAuthUserBasedProvider implements AuthProvider {
   }
 }
 
+/**
+ * Choose the credential source. Precedence:
+ *
+ * 1. An exported SPROUT_API_TOKEN. A headless run sets that on purpose.
+ * 2. An exported, complete machine-to-machine triple (client ID, secret, org).
+ * 3. A saved browser session. Anything the 1Password fallback injected into
+ *    the environment ranks below it, so signing in is not undone at the next
+ *    start by a token sitting in the vault.
+ * 4. Fallback-injected credentials, in the same order.
+ * 5. Nothing, which leaves the server in discovery-only mode.
+ */
 export function createAuthProvider(): AuthProvider | null {
+  const exported = (envVar: string) => (isFallbackEnv(envVar) ? undefined : process.env[envVar]);
+
+  const exportedApiToken = exported("SPROUT_API_TOKEN");
+  if (exportedApiToken) {
+    return new StaticTokenProvider(exportedApiToken);
+  }
+
+  const exportedClientId = exported("SPROUT_CLIENT_ID");
+  const exportedClientSecret = exported("SPROUT_CLIENT_SECRET");
+  const exportedOrgId = exported("SPROUT_ORG_ID");
+
+  if (exportedClientId && exportedClientSecret && exportedOrgId) {
+    return new OAuthM2MProvider(exportedClientId, exportedClientSecret, exportedOrgId);
+  }
+
+  const tokenPath = path.join(os.homedir(), ".sprout-mcp-auth.json");
+  if (fs.existsSync(tokenPath)) {
+    // A client ID exported for login still rides along; the secret stays out of
+    // the file and is only needed by a confidential client.
+    return new OAuthUserBasedProvider(exportedClientId, exportedClientSecret);
+  }
+
   const apiToken = process.env.SPROUT_API_TOKEN;
   if (apiToken) {
     return new StaticTokenProvider(apiToken);
@@ -232,16 +274,11 @@ export function createAuthProvider(): AuthProvider | null {
     return new OAuthM2MProvider(clientId, clientSecret, orgId);
   }
 
-  // Interactive user login (Option B). A client ID alone is enough — the
-  // browser flow uses PKCE, so a public client needs no secret. A secret is
-  // still honored when present (confidential client).
+  // Interactive user login. A client ID alone is enough — the browser flow uses
+  // PKCE, so a public client needs no secret. A secret is still honored when
+  // present (confidential client).
   if (clientId) {
     return new OAuthUserBasedProvider(clientId, clientSecret);
-  }
-
-  const tokenPath = path.join(os.homedir(), ".sprout-mcp-auth.json");
-  if (fs.existsSync(tokenPath)) {
-    return new OAuthUserBasedProvider();
   }
 
   return null;

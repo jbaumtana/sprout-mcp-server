@@ -5,7 +5,8 @@
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "sprout-mcp-server": "dist/index.js"
+    "sprout-mcp-server": "dist/index.js",
+    "sprout-mcp-login": "dist/login.js"
   },
   "files": [
     "dist/"

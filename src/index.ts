@@ -55,12 +55,12 @@ async function main(): Promise<void> {
 
   // 3. Check authentication
   const auth = createAuthProvider();
-  const authenticated = !!auth;
+  let authenticated = !!auth;
 
   // 3. Set up API client and discover customer when authentication is present.
   // Missing auth still registers the full tool catalog so tools remain discoverable.
   const client = createApiClient(auth ?? new MissingAuthProvider());
-  let defaultCustomerId: number;
+  let defaultCustomerId = 0;
 
   const envCustomerId = process.env.SPROUT_CUSTOMER_ID;
   if (envCustomerId) {
@@ -70,26 +70,45 @@ async function main(): Promise<void> {
     }
     console.error(`Using customer ID from env: ${defaultCustomerId}`);
   } else if (authenticated) {
-    const response = await client.get<SproutApiResponse<SproutCustomer>>(
-      "/v1/metadata/client"
-    );
-    const customers = response.data;
-
-    if (customers.length === 0) {
-      throw new Error("No customers found for this token.");
-    } else if (customers.length === 1) {
-      defaultCustomerId = customers[0]!.customer_id;
-      console.error(`Auto-discovered customer: ${customers[0]!.name} (${defaultCustomerId})`);
-    } else {
-      const list = customers
-        .map((c) => `  - ${c.customer_id}: ${c.name}`)
-        .join("\n");
-      throw new Error(
-        `Multiple customers found. Set SPROUT_CUSTOMER_ID to one of:\n${list}`
+    try {
+      const response = await client.get<SproutApiResponse<SproutCustomer>>(
+        "/v1/metadata/client"
       );
+      const customers = response.data;
+
+      if (customers.length === 0) {
+        throw new Error("No customers found for this token.");
+      } else if (customers.length === 1) {
+        defaultCustomerId = customers[0]!.customer_id;
+        console.error(`Auto-discovered customer: ${customers[0]!.name} (${defaultCustomerId})`);
+      } else {
+        const list = customers
+          .map((c) => `  - ${c.customer_id}: ${c.name}`)
+          .join("\n");
+        throw new Error(
+          `Multiple customers found. Set SPROUT_CUSTOMER_ID to one of:\n${list}`
+        );
+      }
+    } catch (error) {
+      // A missing, expired, or revoked login must not stop the server. Tools stay
+      // discoverable and their calls return the setup guidance instead.
+      const rejectedToken =
+        typeof error === "object" &&
+        error !== null &&
+        (error as { response?: { status?: number } }).response?.status === 401;
+      if (!(error instanceof SproutAuthError) && !rejectedToken) throw error;
+      const message = error instanceof SproutAuthError ? error.message : "Sprout rejected the saved credentials.";
+      // Several SproutAuthError messages already name the server; do not repeat it.
+      console.error(
+        message.startsWith("Sprout Social MCP Server") ? message : `Sprout Social MCP Server: ${message}`
+      );
+      console.error(
+        "Registering all tools in discovery-only mode until authentication is configured."
+      );
+      defaultCustomerId = 0;
+      authenticated = false;
     }
   } else {
-    defaultCustomerId = 0;
     console.error("Sprout Social MCP Server: no authentication configured. Registering all tools in discovery-only mode.");
   }
 
