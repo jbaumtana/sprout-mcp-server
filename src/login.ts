@@ -1,7 +1,8 @@
+#!/usr/bin/env node
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import readline from "node:readline/promises";
+import readline from "node:readline";
 import { stdin as input, stdout as output } from "node:process";
 import open from "open";
 import { OAUTH_AUTH_ENDPOINT, OAUTH_TOKEN_ENDPOINT } from "./constants.js";
@@ -26,7 +27,22 @@ async function promptForClientId(): Promise<string> {
 
   const rl = readline.createInterface({ input, output });
   try {
-    return (await rl.question("\nEnter Sprout OAuth Client ID: ")).trim();
+    // End of input closes the interface instead of answering. Treat that as no
+    // client ID rather than letting the process fall out of the prompt.
+    return await new Promise<string>((resolve) => {
+      let answered = false;
+      rl.once("close", () => {
+        if (!answered) {
+          answered = true;
+          resolve("");
+        }
+      });
+      rl.question("\nEnter Sprout OAuth Client ID: ", (answer) => {
+        if (answered) return;
+        answered = true;
+        resolve(answer.trim());
+      });
+    });
   } finally {
     rl.close();
   }
@@ -36,7 +52,7 @@ function readPort(): number | null {
   const raw = process.env.SPROUT_OAUTH_PORT;
   if (!raw) return DEFAULT_PORT;
 
-  const port = Number.parseInt(raw, 10);
+  const port = Number(raw);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     console.error(`\n❌ SPROUT_OAUTH_PORT must be a port number between 1 and 65535, got "${raw}".\n`);
     return null;
@@ -79,11 +95,6 @@ function reportOutcome(result: LoginOutcome | null, port: number): number {
     case "denied":
       console.error(`\n❌ Sprout did not authorize the login: ${result.description}`);
       console.error("   Nothing was saved. Run the login again if that was not intentional.");
-      return 1;
-
-    case "state-mismatch":
-      console.error("\n❌ The callback state did not match this login attempt, so it was rejected.");
-      console.error("   Nothing was saved. Start the login again from a single terminal.");
       return 1;
 
     case "exchange-failed":

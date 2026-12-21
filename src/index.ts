@@ -19,7 +19,7 @@ import { instrumentToolErrors } from "./services/tool-errors.js";
 class MissingAuthProvider implements AuthProvider {
   async getToken(): Promise<string> {
     throw new SproutAuthError(
-      "Sprout Social MCP server is not authenticated. Set SPROUT_API_TOKEN, set SPROUT_CLIENT_ID + SPROUT_CLIENT_SECRET + SPROUT_ORG_ID, or run npm run login."
+      "Sprout Social MCP server is not authenticated. Set SPROUT_API_TOKEN, set SPROUT_CLIENT_ID + SPROUT_CLIENT_SECRET + SPROUT_ORG_ID, or run sprout-mcp-login."
     );
   }
 }
@@ -90,14 +90,18 @@ async function main(): Promise<void> {
         );
       }
     } catch (error) {
-      // A missing, expired, or revoked login must not stop the server. Tools stay
-      // discoverable and their calls return the setup guidance instead.
-      const rejectedToken =
-        typeof error === "object" &&
-        error !== null &&
-        (error as { response?: { status?: number } }).response?.status === 401;
-      if (!(error instanceof SproutAuthError) && !rejectedToken) throw error;
-      const message = error instanceof SproutAuthError ? error.message : "Sprout rejected the saved credentials.";
+      // A missing, expired, revoked, or rejected login must not stop the server.
+      // Tools stay discoverable and their calls return the setup guidance.
+      const status =
+        typeof error === "object" && error !== null
+          ? (error as { response?: { status?: number } }).response?.status
+          : undefined;
+      // Sprout answers bad credentials with 400 or 401, and a token without the
+      // right scope with 403.
+      const rejectedCredentials = status === 400 || status === 401 || status === 403;
+      if (!(error instanceof SproutAuthError) && !rejectedCredentials) throw error;
+      const message =
+        error instanceof SproutAuthError ? error.message : "Sprout rejected the configured credentials.";
       // Several SproutAuthError messages already name the server; do not repeat it.
       console.error(
         message.startsWith("Sprout Social MCP Server") ? message : `Sprout Social MCP Server: ${message}`

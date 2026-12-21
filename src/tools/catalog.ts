@@ -52,8 +52,9 @@ export function authStatusMessage(authenticated: boolean): string {
     "  • OAuth M2M:         SPROUT_CLIENT_ID + SPROUT_CLIENT_SECRET + SPROUT_ORG_ID\n\n" +
     "Option B, sign in with Sprout (best for a person):\n" +
     "  1. Set SPROUT_CLIENT_ID (no client secret needed because this flow uses PKCE).\n" +
-    "  2. Run `npm run login` and sign in at Sprout's login page in your browser.\n" +
-    "     Your session is saved locally and refreshed automatically.\n\n" +
+    "  2. Run `sprout-mcp-login` (or `npx -p @oliverames/sprout-mcp-server sprout-mcp-login`)\n" +
+    "     and sign in at Sprout's login page in your browser. Your session is saved\n" +
+    "     locally and refreshed automatically.\n\n" +
     "The full Sprout tool catalog is still registered for discovery, but API tools will fail until authentication is configured.";
 }
 

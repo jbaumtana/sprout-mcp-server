@@ -65,7 +65,7 @@
     "sprout_client_id": {
       "type": "string",
       "title": "Sprout OAuth Client ID",
-      "description": "OAuth client ID. Used for M2M auth and for interactive 'Sign in with Sprout' (run 'npm run login'). Optional if using an API token.",
+      "description": "OAuth client ID. Used for M2M auth and for interactive 'Sign in with Sprout' (run 'sprout-mcp-login'). Optional if using an API token.",
       "required": false
     },
     "sprout_client_secret": {

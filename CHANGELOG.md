@@ -4,6 +4,14 @@ This file records user-facing changes. Dates use the release date in the America
 
 ## Unreleased
 
+- Fixed `sprout-mcp-login` failing to start when run as an installed binary: it had no shebang, so the shell tried to interpret it.
+- Fixed a confidential OAuth client losing its refresh: sign-in no longer saves the client secret, so the secret from the environment is now passed to the session for refresh when both name the same client, and never written to disk.
+- Fixed a callback race in sign-in that could redeem the authorization code twice and report failure for a login that succeeded. A second callback during the exchange is now answered with 409.
+- Fixed sign-in hanging when the token request stalls or the browser disconnects mid-exchange. The exchange now times out after 30 seconds, the outcome settles either way, and shutting down drops open connections.
+- Sign-in now checks the callback state before acting on an error or a missing code, so a call to the local port from any other page cannot abort a login. The callback listener also binds loopback only.
+- A saved session that expired without a refresh token no longer shadows working credentials; the server logs that it is skipping an unusable sign-in and uses what is configured.
+- Sign-in now reports when the session file cannot be saved instead of blaming the code exchange, answers a malformed request instead of crashing, and rejects a non-numeric `SPROUT_OAUTH_PORT`.
+- Added tests for parameter encoding, the code exchange, the expired-session fallback, secret handling, and concurrent callbacks, and corrected two tests that could pass without exercising the behavior they named.
 - Fixed browser sign-in being unreachable on any machine that also had Sprout credentials in 1Password. Credentials the fallback injected into the environment shadowed the saved session; a saved session now ranks above them, while a variable you export yourself still wins.
 - Added `sprout-mcp-login` to the package binaries, so signing in no longer requires a source checkout. `npm run login` still works in a clone.
 - The server no longer exits when authentication fails at startup. A missing, expired, revoked, or rejected session logs the reason and registers the full tool catalog in discovery-only mode.

@@ -1,5 +1,6 @@
 import http from "node:http";
 import axios from "axios";
+import { REQUEST_TIMEOUT_MS } from "../constants.js";
 import { writeTokenFile } from "./auth.js";
 
 /** Tokens the Sprout token endpoint returns for an authorization-code exchange. */
@@ -12,7 +13,6 @@ interface TokenResponse {
 export type LoginOutcome =
   | { status: "success"; refreshTokenSaved: boolean }
   | { status: "denied"; description: string }
-  | { status: "state-mismatch" }
   | { status: "exchange-failed"; message: string };
 
 export interface LoginFlowOptions {
@@ -103,10 +103,12 @@ function failurePage(heading: string, detail: string): string {
 }
 
 /**
- * Serve the OAuth redirect locally and settle exactly once on the first
- * callback. Every path — success, refusal, wrong state, failed exchange, and a
- * duplicate hit — responds to the browser and settles the outcome, so the CLI
- * always has something to exit on.
+ * Serve the OAuth redirect locally and settle exactly once, on the first
+ * callback that belongs to this attempt. Every outcome — success, refusal,
+ * failed exchange — answers the browser and settles, so the CLI always has
+ * something to exit on. Callbacks that fail the state check are answered but
+ * not settled: any page can hit a local port, and it must not be able to end
+ * someone else's login.
  */
 export function createLoginFlow(options: LoginFlowOptions): LoginFlow {
   const exchange =
@@ -115,19 +117,32 @@ export function createLoginFlow(options: LoginFlowOptions): LoginFlow {
       const response = await axios.post<TokenResponse>(
         options.tokenEndpoint,
         params.toString(),
-        { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
+        {
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          timeout: REQUEST_TIMEOUT_MS,
+        }
       );
       return response.data;
     });
 
   let settled = false;
+  // Set the moment a callback starts its exchange, so a second callback cannot
+  // redeem the same single-use code while the first is still in flight.
+  let handling = false;
   let resolveOutcome!: (outcome: LoginOutcome) => void;
   const outcome = new Promise<LoginOutcome>((resolve) => {
     resolveOutcome = resolve;
   });
 
   const server = http.createServer((req, res) => {
-    const parsed = new URL(req.url || "/", "http://localhost");
+    let parsed: URL;
+    try {
+      parsed = new URL(req.url || "/", "http://localhost");
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain" });
+      res.end("Bad Request");
+      return;
+    }
 
     if (parsed.pathname !== "/callback") {
       res.writeHead(404, { "Content-Type": "text/plain" });
@@ -135,51 +150,67 @@ export function createLoginFlow(options: LoginFlowOptions): LoginFlow {
       return;
     }
 
-    // A reload or a second tab must not re-run the exchange or touch the session.
-    if (settled) {
-      res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(failurePage("Login already finished", "Close this tab and return to the terminal."));
+    const respond = (statusCode: number, body: string, onFlushed?: () => void) => {
+      let handled = false;
+      const once = () => {
+        if (handled) return;
+        handled = true;
+        onFlushed?.();
+      };
+      try {
+        res.writeHead(statusCode, { "Content-Type": "text/html; charset=utf-8" });
+        // A browser that disconnects mid-flight never fires 'finish', so settle
+        // on 'close' too rather than leaving the CLI waiting for nothing.
+        res.once("close", once);
+        res.end(body, once);
+        if (res.destroyed) once();
+      } catch {
+        once();
+      }
+    };
+
+    const settle = (statusCode: number, body: string, result: LoginOutcome) => {
+      if (settled) return;
+      settled = true;
+      respond(statusCode, body, () => resolveOutcome(result));
+    };
+
+    if (settled || handling) {
+      respond(
+        409,
+        failurePage("Login already handled", "Close this tab and return to the terminal.")
+      );
       return;
     }
 
-    const finish = (statusCode: number, body: string, result: LoginOutcome) => {
-      settled = true;
-      res.writeHead(statusCode, { "Content-Type": "text/html; charset=utf-8" });
-      // Settle after the response is flushed so a process exit cannot truncate it.
-      res.end(body, () => resolveOutcome(result));
-    };
+    // A callback whose state does not match this attempt is not ours. Answer it,
+    // then keep waiting: only the callback carrying our state ends the login.
+    const receivedState = parsed.searchParams.get("state");
+    if (typeof receivedState !== "string" || receivedState !== options.state) {
+      respond(
+        400,
+        failurePage("Callback rejected", "The state did not match this login attempt.")
+      );
+      return;
+    }
 
     // A refused or cancelled consent comes back as ?error=..., with no code.
     const returnedError = parsed.searchParams.get("error");
     if (typeof returnedError === "string" && returnedError.length > 0) {
-      const description =
-        typeof parsed.searchParams.get("error_description") === "string"
-          ? parsed.searchParams.get("error_description")!
-          : returnedError;
-      finish(
-        400,
-        failurePage("Authentication Failed", `Sprout returned: ${description}`),
-        { status: "denied", description }
-      );
+      const description = parsed.searchParams.get("error_description") || returnedError;
+      settle(400, failurePage("Authentication Failed", `Sprout returned: ${description}`), {
+        status: "denied",
+        description,
+      });
       return;
     }
 
     const code = parsed.searchParams.get("code");
     if (typeof code !== "string" || code.length === 0) {
-      finish(
+      settle(
         400,
         failurePage("Authentication Failed", "No authorization code received."),
         { status: "denied", description: "No authorization code received." }
-      );
-      return;
-    }
-
-    const receivedState = parsed.searchParams.get("state");
-    if (typeof receivedState !== "string" || receivedState !== options.state) {
-      finish(
-        400,
-        failurePage("Authentication Failed", "State mismatch. This request may have been tampered with."),
-        { status: "state-mismatch" }
       );
       return;
     }
@@ -193,30 +224,41 @@ export function createLoginFlow(options: LoginFlowOptions): LoginFlow {
     });
     // PKCE proves the exchange on its own. A confidential client also has to
     // authenticate, but its secret is read from the environment at each use and
-    // is never written to the session file.
+    // is not written to the session file.
     if (options.clientSecret) {
       params.set("client_secret", options.clientSecret);
     }
 
+    handling = true;
     void exchange(params)
       .then((tokens) => {
         if (!tokens.access_token) {
           throw new Error("the token endpoint returned no access_token");
         }
         const refreshToken = tokens.refresh_token;
-        writeTokenFile(options.tokenPath, {
-          client_id: options.clientId,
-          access_token: tokens.access_token,
-          ...(refreshToken ? { refresh_token: refreshToken } : {}),
-          expires_at: Date.now() + (tokens.expires_in || 3600) * 1000,
-        });
-        finish(200, SUCCESS_PAGE, { status: "success", refreshTokenSaved: Boolean(refreshToken) });
+        try {
+          writeTokenFile(options.tokenPath, {
+            client_id: options.clientId,
+            access_token: tokens.access_token,
+            ...(refreshToken ? { refresh_token: refreshToken } : {}),
+            expires_at: Date.now() + (tokens.expires_in || 3600) * 1000,
+          });
+        } catch (error: any) {
+          // Keep a disk problem distinct from a rejected code: the advice differs.
+          settle(
+            500,
+            failurePage("Could not save the session", `Writing ${options.tokenPath} failed: ${error.message}`),
+            { status: "exchange-failed", message: `could not save the session file: ${error.message}` }
+          );
+          return;
+        }
+        settle(200, SUCCESS_PAGE, { status: "success", refreshTokenSaved: Boolean(refreshToken) });
       })
       .catch((error: any) => {
         const message = error.response?.data
           ? `${error.message}: ${JSON.stringify(error.response.data)}`
           : error.message;
-        finish(
+        settle(
           500,
           failurePage("Authentication Failed", `Failed to exchange the authorization code: ${message}`),
           { status: "exchange-failed", message }
@@ -239,7 +281,8 @@ export function createLoginFlow(options: LoginFlowOptions): LoginFlow {
       };
       server.once("error", onError);
       server.once("listening", onListening);
-      server.listen(options.port);
+      // Loopback only: the callback is for this machine, not the local network.
+      server.listen({ port: options.port, host: "127.0.0.1" });
     });
   }
 
@@ -250,6 +293,8 @@ export function createLoginFlow(options: LoginFlowOptions): LoginFlow {
         return;
       }
       server.close(() => resolve());
+      // Drop connections a browser is holding open, so close() cannot wait on them.
+      server.closeAllConnections();
     });
   }
 

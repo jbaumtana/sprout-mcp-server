@@ -12,6 +12,11 @@ export function isFallbackEnv(envVar: string): boolean {
   return fallbackFilled.has(envVar);
 }
 
+/** Test hook: forget which variables the fallback filled. */
+export function resetFallbackTracking(): void {
+  fallbackFilled.clear();
+}
+
 /**
  * If the given env var is empty, attempt to resolve it from 1Password CLI.
  * Sets process.env[envVar] on success so downstream code can read it normally.
