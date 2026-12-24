@@ -71,14 +71,9 @@ export async function safeToolCall(
   }
 }
 
-export function formatAsList(items: string[]): string {
-  return items.map((item) => `- ${item}`).join("\n");
-}
-
 export interface PaginationInfo {
   current_page?: number;
   total_pages?: number;
-  next_cursor?: string;
 }
 
 export function formatOutput<T>(
@@ -101,9 +96,7 @@ export function formatOutput<T>(
     text = JSON.stringify(data, null, 2);
   }
 
-  if (pagination?.next_cursor) {
-    text += `\n\nNext cursor: ${pagination.next_cursor}`;
-  } else if (pagination?.current_page !== undefined && pagination?.total_pages !== undefined) {
+  if (pagination?.current_page !== undefined && pagination?.total_pages !== undefined) {
     text += `\n\nPage ${pagination.current_page} of ${pagination.total_pages}`;
   }
 

@@ -3,7 +3,7 @@
   "name": "sprout-mcp-server",
   "display_name": "Sprout Social MCP Server",
   "version": "1.3.4",
-  "description": "MCP server for Sprout Social analytics, publishing, listening, messages, and cases.",
+  "description": "Read-only MCP server for Sprout Social post and profile analytics.",
   "author": {
     "name": "Oliver Ames",
     "url": "https://github.com/oliverames"
@@ -14,7 +14,6 @@
   },
   "homepage": "https://github.com/oliverames/sprout-mcp-server#readme",
   "documentation": "https://github.com/oliverames/sprout-mcp-server#readme",
-  "support": "https://github.com/oliverames/sprout-mcp-server/issues",
   "icon": "assets/icon.png",
   "server": {
     "type": "node",

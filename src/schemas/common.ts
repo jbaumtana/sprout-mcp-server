@@ -19,11 +19,6 @@ export const PageSchema = z
   .default(1)
   .describe("Page number (1-indexed)");
 
-export const CursorSchema = z
-  .string()
-  .optional()
-  .describe("Pagination cursor from a previous response");
-
 export const TimezoneSchema = z
   .string()
   .optional()

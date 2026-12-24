@@ -14,9 +14,7 @@ import {
 
 const unusedClient: ApiClient = {
   async get() { throw new Error("API client should not be called while listing tools"); },
-  async getWithPolling() { throw new Error("API client should not be called while listing tools"); },
   async post() { throw new Error("API client should not be called while listing tools"); },
-  async postFormData() { throw new Error("API client should not be called while listing tools"); },
 };
 
 const closeCallbacks: Array<() => Promise<void>> = [];
@@ -54,6 +52,6 @@ describe("tool catalog", () => {
 
     expect(names).toEqual([...SPROUT_TOOL_NAMES]);
     expect(names).toHaveLength(SPROUT_TOOL_COUNT);
-    expect(SPROUT_TOOL_COUNT).toBe(28);
+    expect(SPROUT_TOOL_COUNT).toBe(7);
   });
 });

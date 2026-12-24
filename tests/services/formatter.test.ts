@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   formatAsTable,
-  formatAsList,
   formatOutput,
   truncateIfNeeded,
   safeToolCall,
@@ -80,13 +79,6 @@ describe("formatAsTable", () => {
   });
 });
 
-describe("formatAsList", () => {
-  it("formats items as bullet list", () => {
-    const result = formatAsList(["one", "two", "three"]);
-    expect(result).toBe("- one\n- two\n- three");
-  });
-});
-
 describe("formatOutput", () => {
   it("returns JSON string for json format", () => {
     const data = { foo: "bar" };
@@ -114,24 +106,10 @@ describe("formatOutput", () => {
     expect(parsed.pagination).toEqual({ current_page: 2, total_pages: 5 });
   });
 
-  it("embeds next_cursor in JSON structure when format is json", () => {
-    const data = [{ id: 1 }];
-    const result = formatOutput(data, "json", undefined, { next_cursor: "abc==" });
-    const parsed = JSON.parse(result);
-    expect(parsed.data).toEqual([{ id: 1 }]);
-    expect(parsed.pagination.next_cursor).toBe("abc==");
-  });
-
   it("appends pagination as text in markdown format", () => {
     const data = [{ id: 1 }];
     const result = formatOutput(data, "markdown", () => "| id |\n| 1 |", { current_page: 1, total_pages: 3 });
     expect(result).toContain("Page 1 of 3");
-  });
-
-  it("appends next_cursor as text in markdown format", () => {
-    const data = [{ id: 1 }];
-    const result = formatOutput(data, "markdown", () => "| id |\n| 1 |", { next_cursor: "xyz==" });
-    expect(result).toContain("Next cursor: xyz==");
   });
 });
 

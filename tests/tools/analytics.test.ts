@@ -10,9 +10,7 @@ import {
 function mockApiClient(responseData: unknown): ApiClient {
   return {
     get: vi.fn(),
-    getWithPolling: vi.fn(),
     post: vi.fn().mockResolvedValue({ data: responseData, paging: { current_page: 1, total_pages: 1 } }),
-    postFormData: vi.fn(),
   };
 }
 
@@ -63,7 +61,6 @@ describe("handleProfileAnalytics", () => {
   it("includes dimension columns in markdown output", async () => {
     const client = {
       get: vi.fn(),
-    getWithPolling: vi.fn(),
       post: vi.fn().mockResolvedValue({
         data: [{
           dimensions: { "reporting_period.by(day)": "2024-01-01", customer_profile_id: 123 },
@@ -71,7 +68,6 @@ describe("handleProfileAnalytics", () => {
         }],
         paging: { current_page: 1, total_pages: 1 },
       }),
-      postFormData: vi.fn(),
     };
     const result = await handleProfileAnalytics(client, 999, {
       profile_ids: [123],
@@ -209,9 +205,7 @@ describe("handleCompilePerformanceReport", () => {
   it("fetches both profile and post analytics", async () => {
     const client = {
       get: vi.fn(),
-      getWithPolling: vi.fn(),
       post: vi.fn().mockResolvedValue({ data: [] }),
-      postFormData: vi.fn(),
     };
 
     await handleCompilePerformanceReport(client, 999, {
@@ -231,14 +225,12 @@ describe("handleCompareProfiles", () => {
   it("aggregates metrics locally and returns comparison data", async () => {
     const client = {
       get: vi.fn(),
-      getWithPolling: vi.fn(),
       post: vi.fn().mockResolvedValue({
         data: [
           { customer_profile_id: 123, metrics: { impressions: 100 } },
           { customer_profile_id: 456, metrics: { impressions: 200 } },
         ],
       }),
-      postFormData: vi.fn(),
     };
 
     const result = await handleCompareProfiles(client, 999, {

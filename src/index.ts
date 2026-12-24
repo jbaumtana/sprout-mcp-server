@@ -19,7 +19,7 @@ import { instrumentToolErrors } from "./services/tool-errors.js";
 class MissingAuthProvider implements AuthProvider {
   async getToken(): Promise<string> {
     throw new SproutAuthError(
-      "Sprout Social MCP server is not authenticated. Set SPROUT_API_TOKEN, set SPROUT_CLIENT_ID + SPROUT_CLIENT_SECRET + SPROUT_ORG_ID, or run sprout-mcp-login."
+      "Sprout Social MCP server is not authenticated. Set SPROUT_API_TOKEN, set SPROUT_CLIENT_ID + SPROUT_CLIENT_SECRET + SPROUT_ORG_ID, or run `npm run login`."
     );
   }
 }
@@ -58,7 +58,7 @@ async function main(): Promise<void> {
   let authenticated = !!auth;
 
   // 3. Set up API client and discover customer when authentication is present.
-  // Missing auth still registers the full tool catalog so tools remain discoverable.
+  // Missing auth still registers the tools so they remain discoverable.
   const client = createApiClient(auth ?? new MissingAuthProvider());
   let defaultCustomerId = 0;
 
@@ -107,13 +107,13 @@ async function main(): Promise<void> {
         message.startsWith("Sprout Social MCP Server") ? message : `Sprout Social MCP Server: ${message}`
       );
       console.error(
-        "Registering all tools in discovery-only mode until authentication is configured."
+        "Tools are listed but cannot be used until authentication is configured."
       );
       defaultCustomerId = 0;
       authenticated = false;
     }
   } else {
-    console.error("Sprout Social MCP Server: no authentication configured. Registering all tools in discovery-only mode.");
+    console.error("Sprout Social MCP Server: no authentication configured. Tools are listed but cannot be used.");
   }
 
   // 4. Register all tools

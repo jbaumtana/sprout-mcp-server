@@ -8,8 +8,8 @@ Include the affected version, a short reproduction, and the impact you observed.
 
 ## Supported versions
 
-Security fixes are made against the latest npm release. Older versions may not receive patches.
+Security fixes are made to the default branch of this repository. It is not published to npm.
 
 ## Credential handling
 
-The server reads credentials from environment variables, a saved local OAuth session, or the optional 1Password CLI fallback. It does not need a Sprout account password. Never place a token or client secret in a checked-in MCP configuration.
+The server reads credentials from environment variables or a saved local OAuth session. It does not need a Sprout account password. Never place a token or client secret in a checked-in MCP configuration.

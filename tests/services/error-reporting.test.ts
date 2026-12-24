@@ -70,7 +70,7 @@ function axiosFailure(status: number | null): AxiosError {
 
 async function callTool(error: unknown, name: string, args: Record<string, unknown>) {
   const fail = async () => { throw error; };
-  const client: ApiClient = { get: fail, getWithPolling: fail, post: fail, postFormData: fail };
+  const client: ApiClient = { get: fail, post: fail };
   const server = new McpServer({ name: "sprout-mcp-server", version: "0.0.0-test" });
   instrumentToolErrors(server, reporting.captureToolError);
   registerSproutTools(server, client, 1, true);
@@ -93,7 +93,7 @@ describe("Sentry error reporting", () => {
       extra: { args: { text: POST_TEXT } },
       breadcrumbs: [{ message: MESSAGE }],
       server_name: "someones-laptop",
-      tags: { tool: "sprout_get_messages", text: POST_TEXT, source: `x ${MESSAGE}` },
+      tags: { tool: "sprout_get_post_analytics", text: POST_TEXT, source: `x ${MESSAGE}` },
       contexts: { runtime: { name: "node" }, app: { message: MESSAGE } },
       exception: { values: [{ type: "TypeError", value: `bad ${POST_TEXT}`, mechanism: { type: "generic", data: { m: MESSAGE } }, stacktrace: { frames: [{ filename: "/Users/someone/project/index.js", vars: { m: MESSAGE }, context_line: MESSAGE }] } }] },
     });
@@ -101,7 +101,7 @@ describe("Sentry error reporting", () => {
     for (const secret of [POST_TEXT, MESSAGE, "203.0.113.9", "someone@example.com", "someones-laptop"]) {
       expect(text.includes(secret), `event still contains ${secret}`).toBe(false);
     }
-    expect(event.tags).toEqual({ tool: "sprout_get_messages" });
+    expect(event.tags).toEqual({ tool: "sprout_get_post_analytics" });
     expect(Object.keys(event.contexts)).toEqual(["runtime"]);
     expect(event.exception.values[0].value).toBe(reporting.SCRUBBED_MESSAGE);
   });
@@ -119,7 +119,7 @@ describe("Sentry error reporting", () => {
 
   it("reports a network failure by tool name with no post content, messages, or token", async () => {
     expect(enabled).toBe(true);
-    const result = await callTool(axiosFailure(null), "sprout_get_messages", { from_guids: [POST_TEXT] });
+    const result = await callTool(axiosFailure(null), "sprout_get_post_analytics", { profile_ids: [1], start_date: "2024-01-01", end_date: "2024-01-31", guid_cursor: POST_TEXT });
     expect(result.isError).toBe(true);
     expect(await reporting.flushErrorReporting(5000)).toBe(true);
 
@@ -130,7 +130,7 @@ describe("Sentry error reporting", () => {
     for (const secret of [POST_TEXT, "Synthetic", MESSAGE, TOKEN, "api.sproutsocial.com", "publishing", homedir()]) {
       expect(raw.includes(secret), `envelope contains ${secret}`).toBe(false);
     }
-    expect(event.tags.tool).toBe("sprout_get_messages");
+    expect(event.tags.tool).toBe("sprout_get_post_analytics");
     expect(event.tags.source).toBe("tool_handler");
     expect(event.exception.values[0].type).toBe("AxiosError");
     expect(event.exception.values[0].value).toBe(reporting.SCRUBBED_MESSAGE);

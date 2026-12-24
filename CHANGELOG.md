@@ -2,6 +2,14 @@
 
 This file records user-facing changes. Dates use the release date in the America/New_York time zone.
 
+## Unreleased (fork)
+
+- Removed the inbox message, listening, support case, publishing and media upload tools, and the groups, tags, users, teams, queues and topics lookups.
+- The API client now refuses any request other than the customer and profile lookups and the two analytics queries.
+- Removed the 1Password credential lookup and Sentry error reporting.
+- Updated dependencies with security advisories.
+- Marked the package private so it cannot be published to npm by accident.
+
 ## Unreleased
 
 - Fixed `sprout-mcp-login` failing to start when run as an installed binary: it had no shebang, so the shell tried to interpret it.
