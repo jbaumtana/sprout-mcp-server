@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { OAUTH_TOKEN_ENDPOINT } from "../constants.js";
-import { isFallbackEnv } from "../op-fallback.js";
 
 /** Thrown when no usable Sprout credential is available; the caller must fix it. */
 export class SproutAuthError extends Error {
@@ -260,28 +259,24 @@ function readSavedSession(tokenPath: string): SavedSession | null {
 /**
  * Choose the credential source. Precedence:
  *
- * 1. An exported SPROUT_API_TOKEN. A headless run sets that on purpose.
- * 2. An exported, complete machine-to-machine triple (client ID, secret, org).
- * 3. A usable saved browser session. Anything the 1Password fallback injected
- *    into the environment ranks below it, so signing in is not undone at the
- *    next start by a token sitting in the vault.
- * 4. Fallback-injected credentials, in the same order.
- * 5. Nothing, which leaves the server in discovery-only mode.
+ * 1. SPROUT_API_TOKEN.
+ * 2. A complete machine-to-machine triple (client ID, secret, org).
+ * 3. A usable saved browser session.
+ * 4. A client ID alone, for the interactive sign-in.
+ * 5. Nothing, which leaves every API tool unusable.
  */
 export function createAuthProvider(): AuthProvider | null {
-  const exported = (envVar: string) => (isFallbackEnv(envVar) ? undefined : process.env[envVar]);
-
-  const exportedApiToken = exported("SPROUT_API_TOKEN");
-  if (exportedApiToken) {
-    return new StaticTokenProvider(exportedApiToken);
+  const apiToken = process.env.SPROUT_API_TOKEN;
+  if (apiToken) {
+    return new StaticTokenProvider(apiToken);
   }
 
-  const exportedClientId = exported("SPROUT_CLIENT_ID");
-  const exportedClientSecret = exported("SPROUT_CLIENT_SECRET");
-  const exportedOrgId = exported("SPROUT_ORG_ID");
+  const clientId = process.env.SPROUT_CLIENT_ID;
+  const clientSecret = process.env.SPROUT_CLIENT_SECRET;
+  const orgId = process.env.SPROUT_ORG_ID;
 
-  if (exportedClientId && exportedClientSecret && exportedOrgId) {
-    return new OAuthM2MProvider(exportedClientId, exportedClientSecret, exportedOrgId);
+  if (clientId && clientSecret && orgId) {
+    return new OAuthM2MProvider(clientId, clientSecret, orgId);
   }
 
   const tokenPath = path.join(os.homedir(), ".sprout-mcp-auth.json");
@@ -290,54 +285,20 @@ export function createAuthProvider(): AuthProvider | null {
     // The session's own client ID wins. Environment client credentials ride
     // along only when they name the same client; otherwise a confidential
     // client would record one client and refresh against another.
-    const envClientId = process.env.SPROUT_CLIENT_ID;
-    const envClientSecret = process.env.SPROUT_CLIENT_SECRET;
-    const sameClient = !session.client_id || !envClientId || session.client_id === envClientId;
+    const sameClient = !session.client_id || !clientId || session.client_id === clientId;
 
     return new OAuthUserBasedProvider(
-      sameClient ? envClientId : undefined,
-      sameClient ? envClientSecret : undefined
+      sameClient ? clientId : undefined,
+      sameClient ? clientSecret : undefined
     );
   }
 
-  // A file that exists but cannot be used does not quietly select something
-  // else: a fallback switches identity from the person to a token or
-  // organisation, which is worth saying out loud.
-  const unusableSession = fs.existsSync(tokenPath);
-  const usingFallback = <T extends AuthProvider>(provider: T): T => {
-    if (unusableSession) {
-      console.error(
-        "Sprout Social MCP Server: the saved sign-in is unusable (expired or unreadable). Using other configured credentials instead."
-      );
-    }
-    return provider;
-  };
-
-  const apiToken = process.env.SPROUT_API_TOKEN;
-  if (apiToken) {
-    return usingFallback(new StaticTokenProvider(apiToken));
-  }
-
-  const clientId = process.env.SPROUT_CLIENT_ID;
-  const clientSecret = process.env.SPROUT_CLIENT_SECRET;
-  const orgId = process.env.SPROUT_ORG_ID;
-
-  if (clientId && clientSecret && orgId) {
-    return usingFallback(new OAuthM2MProvider(clientId, clientSecret, orgId));
-  }
-
-  // Interactive user login. A client ID alone is enough — the browser flow uses
+  // Interactive user login. A client ID alone is enough: the browser flow uses
   // PKCE, so a public client needs no secret. A secret is still honored when
-  // present (confidential client).
-  if (clientId) {
-    return usingFallback(new OAuthUserBasedProvider(clientId, clientSecret));
-  }
-
-  // A session file exists but cannot be used, and nothing else is configured.
-  // Hand back the session provider so its specific message reaches the user
-  // instead of the generic "no authentication configured" guidance.
-  if (unusableSession) {
-    return new OAuthUserBasedProvider(exportedClientId, exportedClientSecret);
+  // present (confidential client). A session file that exists but cannot be
+  // used also lands here, so its specific message reaches the user.
+  if (clientId || fs.existsSync(tokenPath)) {
+    return new OAuthUserBasedProvider(clientId, clientSecret);
   }
 
   return null;

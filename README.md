@@ -78,7 +78,7 @@ If it lands in any of these, delete it in Sprout and make a new one.
 ## Other sign-in options
 
 - OAuth machine-to-machine: set `SPROUT_CLIENT_ID`, `SPROUT_CLIENT_SECRET` and `SPROUT_ORG_ID` instead of the token.
-- Browser sign-in: run `SPROUT_CLIENT_ID=your-client-id npm run login`, then put only `SPROUT_CLIENT_ID` in the config. Register `http://localhost:3000/callback` on your OAuth client first. The session is saved in `~/.sprout-mcp-auth.json`.
+- Browser sign-in: run `npm run login` and enter your OAuth client ID when asked, then put only `SPROUT_CLIENT_ID` in the config. Register `http://localhost:3000/callback` on your OAuth client first. The session is saved in `~/.sprout-mcp-auth.json`.
 
 ## Development
 

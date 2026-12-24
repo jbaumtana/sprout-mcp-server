@@ -6,14 +6,8 @@ import readline from "node:readline";
 import { stdin as input, stdout as output } from "node:process";
 import open from "open";
 import { OAUTH_AUTH_ENDPOINT, OAUTH_TOKEN_ENDPOINT } from "./constants.js";
-import { resolveApiKey } from "./op-fallback.js";
 import { createPkcePair } from "./services/pkce.js";
 import { buildAuthorizeUrl, createLoginFlow, type LoginOutcome } from "./services/login-flow.js";
-
-// The client ID is the only credential the browser flow needs. The secret is
-// only read for a confidential client, and it is never written to disk.
-resolveApiKey("SPROUT_CLIENT_ID", "op://Development/Sprout OAuth Client/client_id");
-resolveApiKey("SPROUT_CLIENT_SECRET", "op://Development/Sprout OAuth Client/client_secret");
 
 const DEFAULT_PORT = 3000;
 const TOKEN_PATH = path.join(os.homedir(), ".sprout-mcp-auth.json");
@@ -21,7 +15,7 @@ const TOKEN_PATH = path.join(os.homedir(), ".sprout-mcp-auth.json");
 const CALLBACK_TIMEOUT_MS = 10 * 60 * 1000;
 
 async function promptForClientId(): Promise<string> {
-  console.log("\n🔑 Sprout OAuth Client ID not found in the environment or 1Password.");
+  console.log("\n🔑 Sprout OAuth Client ID not found in the environment.");
   console.log("Create one under Sprout Settings > Global Features > API > OAuth Client Management,");
   console.log("and register the redirect URI this command prints as an allowed redirect.");
 
