@@ -14,6 +14,21 @@ import {
 import { MAX_MESSAGE_IDS_PER_REQUEST } from "../constants.js";
 import type { SproutApiResponse, ToolResponse, ResponseFormat } from "../types.js";
 
+// Without an explicit field list, Sprout's reply had too little to fill a table.
+const DEFAULT_FIELDS = ["created_time", "post_type", "customer_profile_id", "from", "text", "perma_link"];
+const TABLE_COLUMNS = ["created_time", "post_type", "customer_profile_id", "from.screen_name", "text"];
+const TABLE_TEXT_LIMIT = 200;
+
+function renderMessages(data: object[], fields?: string[]): string {
+  if (fields !== undefined) return formatAsTable(data, fields);
+  const rows = (data as Array<Record<string, unknown>>).map((row) => {
+    const text = row.text;
+    if (typeof text !== "string" || text.length <= TABLE_TEXT_LIMIT) return row;
+    return { ...row, text: `${text.slice(0, TABLE_TEXT_LIMIT)}…` };
+  });
+  return formatAsTable(rows, TABLE_COLUMNS);
+}
+
 interface GetMessagesParams {
   profile_ids?: number[];
   group_id?: number;
@@ -92,7 +107,7 @@ export async function handleGetMessages(
     sort: [`created_time:${sortOrder}`],
   };
 
-  if (params.fields !== undefined) body.fields = params.fields;
+  body.fields = params.fields ?? DEFAULT_FIELDS;
   if (params.timezone !== undefined) body.timezone = params.timezone;
   if (params.limit !== undefined) body.limit = params.limit;
   if (params.cursor !== undefined) body.page_cursor = params.cursor;
@@ -106,7 +121,7 @@ export async function handleGetMessages(
   const text = formatOutput(
     response.data,
     params.response_format,
-    (data) => formatAsTable(data as object[], params.fields ?? ["created_time"]),
+    (data) => renderMessages(data as object[], params.fields),
     paging?.next_cursor ? { next_cursor: paging.next_cursor } : undefined
   );
 
@@ -166,7 +181,7 @@ export async function handleGetAllMessages(
       limit: Math.min(pageSize, params.max_records - allData.length),
     };
     if (currentCursor) body.page_cursor = currentCursor;
-    if (params.fields) body.fields = params.fields;
+    body.fields = params.fields ?? DEFAULT_FIELDS;
 
     const response = await client.post<SproutApiResponse<any>>(
       `/v1/${customerId}/messages`,
@@ -187,7 +202,7 @@ export async function handleGetAllMessages(
   const text = formatOutput(
     allData,
     params.response_format,
-    (data) => formatAsTable(data as object[], params.fields ?? ["created_time"])
+    (data) => renderMessages(data as object[], params.fields)
   );
 
   return { content: [{ type: "text" as const, text: truncateIfNeeded(text) }] };
