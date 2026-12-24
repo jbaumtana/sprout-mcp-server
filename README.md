@@ -72,6 +72,28 @@ If it lands in any of these, delete it in Sprout and make a new one.
 - OAuth machine-to-machine: set `SPROUT_CLIENT_ID`, `SPROUT_CLIENT_SECRET` and `SPROUT_ORG_ID` instead of the token.
 - Browser sign-in: run `npm run login` and enter your OAuth client ID when asked, then put only `SPROUT_CLIENT_ID` in the config. Register `http://localhost:3000/callback` on your OAuth client first. The session is saved in `~/.sprout-mcp-auth.json`.
 
+## Web version (custom connector)
+
+`npm run start:http` serves the same tools over HTTP at `/mcp`, for use as a custom connector in Claude.
+
+**Anyone who has the access key can read your Sprout inbox, listening data and support cases, upload media and create drafts.** Check with your security team before putting company data on a host.
+
+1. Make an access key, at least 32 characters:
+
+   ```
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+2. Deploy your fork to a Node.js host that provides HTTPS, with:
+   - Build command: `npm ci --include=dev --ignore-scripts && npm run build`
+   - Start command: `npm run start:http`
+   - Secret settings: `SPROUT_API_TOKEN` and `MCP_ACCESS_KEY` (and `SPROUT_CUSTOMER_ID` if you have more than one customer)
+
+   The server reads the port from `PORT` (default 3000) and speaks plain HTTP, so the host must add HTTPS. `/healthz` answers health checks. Enter the secrets only in the host's settings.
+3. In Claude, open the connectors settings and add a custom connector with the URL `https://your-host/mcp`. Choose the API key sign-in, send it as `Authorization: Bearer`, and enter the access key. See [Claude's custom connector guide](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp). On Team and Enterprise plans an owner adds the connector, and a shared key gives every user your Sprout access.
+
+To cut off access, change `MCP_ACCESS_KEY` on the host and restart.
+
 ## Development
 
 ```

@@ -4,6 +4,7 @@ This file records user-facing changes. Dates use the release date in the America
 
 ## Unreleased (fork)
 
+- Added a web version (`npm run start:http`) for use as a Claude custom connector, protected by an access key.
 - Inbox message tables now show the sender and message text by default, not only the time.
 - Removed the 1Password credential lookup and Sentry error reporting.
 - Updated dependencies with security advisories.
