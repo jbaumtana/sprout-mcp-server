@@ -14,10 +14,22 @@ export function buildDateRangeFilter(
 }
 
 /**
- * Build an equality filter: field.eq(val1, val2, ...)
+ * Build a set filter: field.op(val1, val2, ...)
  */
+function buildSetFilter(
+  field: string,
+  op: "eq" | "neq",
+  values: (string | number)[]
+): string {
+  return `${field}.${op}(${values.join(", ")})`;
+}
+
 export function buildEqFilter(field: string, values: (string | number)[]): string {
-  return `${field}.eq(${values.join(", ")})`;
+  return buildSetFilter(field, "eq", values);
+}
+
+export function buildNeqFilter(field: string, values: (string | number)[]): string {
+  return buildSetFilter(field, "neq", values);
 }
 
 /**
@@ -29,4 +41,25 @@ export function buildComparisonFilter(
   value: string
 ): string {
   return `${field}.${op}(${value})`;
+}
+
+/**
+ * Build a text match filter: field.match(text)
+ * Supports OR operator in search text.
+ */
+export function buildTextMatchFilter(
+  field: string,
+  text: string
+): string {
+  return `${field}.match(${text})`;
+}
+
+/**
+ * Build an exists filter: field.exists(true/false)
+ */
+export function buildExistsFilter(
+  field: string,
+  exists: boolean
+): string {
+  return `${field}.exists(${exists})`;
 }

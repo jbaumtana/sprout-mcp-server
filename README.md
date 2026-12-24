@@ -1,35 +1,27 @@
-# Sprout Social analytics MCP server (read-only)
+# Sprout Social MCP server
 
-A trimmed fork of [oliverames/sprout-mcp-server](https://github.com/oliverames/sprout-mcp-server) by Oliver Ames, released under the MIT License (see [LICENSE](LICENSE)).
+A fork of [oliverames/sprout-mcp-server](https://github.com/oliverames/sprout-mcp-server) by Oliver Ames, released under the MIT License (see [LICENSE](LICENSE)). Unlike the original, it has no 1Password lookup or Sentry error reporting.
 
-This fork only reads post and profile analytics from Sprout Social. It has no inbox, listening, support case, publishing or upload tools. Its API client refuses any Sprout API request outside the four listed below.
+It reads analytics, inbox messages, listening data and support cases from Sprout Social, uploads media, and creates draft posts. It does not publish: every post is created as a draft for you to approve in Sprout. It does not reply to messages or change cases.
 
 ## Tools
 
-| Tool | What it reads |
+| Area | Tools |
 |---|---|
-| `sprout_auth_status` | Whether sign-in is configured |
-| `sprout_list_customers` | Customer IDs and names |
-| `sprout_list_profiles` | Social profiles and their IDs |
-| `sprout_get_profile_analytics` | Profile metrics by date |
-| `sprout_get_post_analytics` | Published posts and their metrics |
-| `sprout_compile_performance_report` | Profile metrics plus top posts |
-| `sprout_compare_profiles` | Profile totals side by side |
+| Sign-in and account lookups | `sprout_auth_status`, `sprout_list_customers`, `sprout_list_profiles`, `sprout_list_tags`, `sprout_list_groups`, `sprout_list_users`, `sprout_list_teams`, `sprout_list_queues`, `sprout_list_topics` |
+| Analytics | `sprout_get_profile_analytics`, `sprout_get_post_analytics`, `sprout_compile_performance_report`, `sprout_compare_profiles` |
+| Inbox | `sprout_get_messages`, `sprout_get_all_messages` |
+| Listening | `sprout_get_listening_messages`, `sprout_get_listening_metrics`, `sprout_analyze_listening_trends` |
+| Support cases (read) | `sprout_get_cases`, `sprout_triage_support_cases` |
+| Drafts and media | `sprout_create_draft_post`, `sprout_draft_campaign`, `sprout_schedule_campaign_queue`, `sprout_get_post`, `sprout_upload_media`, `sprout_start_multipart_upload`, `sprout_continue_multipart_upload`, `sprout_complete_multipart_upload` |
 
-Allowed API requests:
-
-- `GET /v1/metadata/client`
-- `GET /v1/{customer_id}/metadata/customer`
-- `POST /v1/{customer_id}/analytics/profiles` (a query; Sprout uses POST for it)
-- `POST /v1/{customer_id}/analytics/posts` (a query)
-
-This limits what the server does, not what your token can do. Anyone holding the token can still call the rest of Sprout's API with whatever access the token has.
+Media is uploaded from a URL that Sprout can reach, not from a file on your computer. Your Sprout plan and token permissions decide which of these calls succeed.
 
 ## Setup
 
-**If this is your company's Sprout account, check with your security team first.** Post text and performance numbers will be sent to Claude.
+**If this is your company's Sprout account, check with your security team first.** Post text, performance numbers, inbox messages, support cases and listening results, including customers' names and words, will be sent to Claude.
 
-Run this from your own clone. Do not use `npx @oliverames/sprout-mcp-server`: that downloads the original, untrimmed server, including its publishing and inbox tools.
+Run this from your own clone. Do not use `npx @oliverames/sprout-mcp-server`: that downloads the original server, not this fork.
 
 1. Install [Node.js](https://nodejs.org) 22 or newer.
 2. Clone and build:
@@ -47,7 +39,7 @@ Run this from your own clone. Do not use `npx @oliverames/sprout-mcp-server`: th
    ```json
    {
      "mcpServers": {
-       "sprout-analytics": {
+       "sprout": {
          "command": "node",
          "args": ["/full/path/to/sprout-mcp-server/dist/index.js"],
          "env": { "SPROUT_API_TOKEN": "paste-your-token-here" }
@@ -56,7 +48,7 @@ Run this from your own clone. Do not use `npx @oliverames/sprout-mcp-server`: th
    }
    ```
 
-   If the file already has `mcpServers`, add only the `sprout-analytics` entry. On Windows, write the path with forward slashes.
+   If the file already has `mcpServers`, add only the `sprout` entry. On Windows, write the path with forward slashes.
 5. Quit Claude Desktop fully and reopen it. Ask: "List my Sprout profiles." A real list confirms the token works.
 
 If the server reports multiple customers, add `"SPROUT_CUSTOMER_ID": "the-number"` next to the token. With that set, `sprout_auth_status` does not check the token against Sprout.

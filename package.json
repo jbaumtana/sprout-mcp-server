@@ -1,7 +1,7 @@
 {
   "name": "@oliverames/sprout-mcp-server",
   "version": "1.3.4",
-  "description": "Read-only MCP server for Sprout Social post and profile analytics",
+  "description": "MCP server for Sprout Social analytics, drafts, media, inbox, listening, and support cases",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
