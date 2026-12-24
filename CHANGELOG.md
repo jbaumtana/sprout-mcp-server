@@ -4,6 +4,7 @@ This file records user-facing changes. Dates use the release date in the America
 
 ## Unreleased (fork)
 
+- Inbox message tables now show the sender and message text by default, not only the time.
 - Removed the 1Password credential lookup and Sentry error reporting.
 - Updated dependencies with security advisories.
 - Marked the package private so it cannot be published to npm by accident.

@@ -204,3 +204,30 @@ describe("handleGetAllMessages", () => {
     expect(parsed.length).toBe(2);
   });
 });
+
+describe("message tables", () => {
+  const message = {
+    created_time: "2024-01-02T00:00:00Z",
+    post_type: "TWEET",
+    customer_profile_id: "123",
+    from: { screen_name: "someone" },
+    text: "x".repeat(300),
+  };
+  const range = { start_date: "2024-01-01", end_date: "2024-02-01" };
+
+  it.each([
+    ["sprout_get_messages", (c: ApiClient) => handleGetMessages(c, 999, { ...range, response_format: "markdown" })],
+    ["sprout_get_all_messages", (c: ApiClient) => handleGetAllMessages(c, 999, { ...range, max_records: 10, response_format: "markdown" })],
+  ])("%s requests and shows sender and text by default", async (_name, run) => {
+    const client = mockApiClient([message]);
+    const result = await run(client);
+
+    expect(client.post).toHaveBeenCalledWith(
+      "/v1/999/messages",
+      expect.objectContaining({ fields: expect.arrayContaining(["from", "text"]) })
+    );
+    expect(result.content[0]!.text).toContain("someone");
+    expect(result.content[0]!.text).toContain(`${"x".repeat(200)}…`);
+    expect(result.content[0]!.text).not.toContain("x".repeat(201));
+  });
+});
