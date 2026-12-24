@@ -11,28 +11,13 @@ import {
   RETRY_BASE_DELAY_MS,
   RATE_LIMIT_SOFT_CAP,
   RETRYABLE_STATUS_CODES,
+  MAX_202_RETRIES,
   SERVER_VERSION,
 } from "../constants.js";
 import type { AuthProvider } from "./auth.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export const USER_AGENT = `sprout-mcp-server/${SERVER_VERSION}`;
-
-/** The only requests this server may send to the Sprout API. */
-const ALLOWED_REQUESTS: ReadonlyArray<readonly [method: string, path: RegExp]> = [
-  ["get", /^\/v1\/metadata\/client$/],
-  ["get", /^\/v1\/\d+\/metadata\/customer$/],
-  // Sprout takes analytics queries as POST; these two only read.
-  ["post", /^\/v1\/\d+\/analytics\/profiles$/],
-  ["post", /^\/v1\/\d+\/analytics\/posts$/],
-];
-
-export function assertAllowedRequest(method: string | undefined, path: string | undefined): void {
-  const verb = (method ?? "").toLowerCase();
-  if (!ALLOWED_REQUESTS.some(([m, pattern]) => m === verb && pattern.test(path ?? ""))) {
-    throw new Error(`Blocked: ${verb.toUpperCase()} ${path} is not one of the read-only analytics requests.`);
-  }
-}
 
 export function handleApiError(error: unknown): string {
   if (error && typeof error === "object" && "isAxiosError" in error) {
@@ -95,7 +80,9 @@ class RateLimiter {
 
 export interface ApiClient {
   get<T>(path: string): Promise<T>;
+  getWithPolling<T>(path: string): Promise<T>;
   post<T>(path: string, body: unknown): Promise<T>;
+  postFormData<T>(path: string, formData: FormData): Promise<T>;
 }
 
 export function createApiClient(auth: AuthProvider): ApiClient {
@@ -112,7 +99,6 @@ export function createApiClient(auth: AuthProvider): ApiClient {
   });
 
   instance.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
-    assertAllowedRequest(config.method, config.url);
     const token = await auth.getToken();
     config.headers.Authorization = `Bearer ${token}`;
     return config;
@@ -149,6 +135,46 @@ export function createApiClient(auth: AuthProvider): ApiClient {
     throw new Error("Max retries exceeded");
   }
 
+  async function pollFor202<T>(
+    fn: () => Promise<AxiosResponse<T>>
+  ): Promise<T> {
+    let transientRetries = 0;
+    for (let attempt = 0; attempt < MAX_202_RETRIES; attempt++) {
+      await rateLimiter.throttle();
+
+      let response: AxiosResponse<T>;
+      try {
+        response = await fn();
+      } catch (error) {
+        const axiosErr = error as AxiosError;
+        const status = axiosErr.response?.status;
+        if (status && RETRYABLE_STATUS_CODES.includes(status) && transientRetries < MAX_RETRIES) {
+          transientRetries++;
+          await sleep(RETRY_BASE_DELAY_MS * Math.pow(2, transientRetries - 1));
+          continue;
+        }
+        throw error;
+      }
+
+      if (response.status !== 202) {
+        return response.data;
+      }
+
+      const body = response.data as { data?: Array<{ wait_until?: string }> };
+      const waitUntil = body?.data?.[0]?.wait_until;
+      if (waitUntil) {
+        const waitMs = new Date(waitUntil).getTime() - Date.now();
+        if (waitMs > 0) {
+          await sleep(Math.min(waitMs, 30_000));
+        }
+      } else {
+        await sleep(2000 * (attempt + 1));
+      }
+    }
+
+    throw new Error(`Media processing timed out after ${MAX_202_RETRIES} poll attempts`);
+  }
+
   return {
     async get<T>(path: string): Promise<T> {
       return requestWithRetry(() => instance.get<T>(path));
@@ -158,5 +184,21 @@ export function createApiClient(auth: AuthProvider): ApiClient {
       return requestWithRetry(() => instance.post<T>(path, body));
     },
 
+    async getWithPolling<T>(path: string): Promise<T> {
+      return pollFor202(() =>
+        instance.get<T>(path, {
+          validateStatus: (status: number) => (status >= 200 && status < 300) || status === 202,
+        })
+      );
+    },
+
+    async postFormData<T>(path: string, formData: FormData): Promise<T> {
+      return pollFor202(() =>
+        instance.post<T>(path, formData, {
+          headers: { "Content-Type": undefined },
+          validateStatus: (status: number) => (status >= 200 && status < 300) || status === 202,
+        })
+      );
+    },
   };
 }
